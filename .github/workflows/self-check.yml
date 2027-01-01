@@ -1,5 +1,6 @@
 # Checks this repo's own files. Every other repo calls these workflows, so a typo
-# or a leaked secret here would reach all of them.
+# or a leaked secret here would reach all of them. It also proves the scans work:
+# clean code must pass and bad code must fail.
 
 name: Self check
 
@@ -43,3 +44,48 @@ jobs:
     permissions:
       contents: read
       pull-requests: read # Gitleaks lists the PR's commits
+
+  # Also runs tests/rules: run_tests makes the shared workflow run pytest on this repo.
+  python:
+    uses: ./.github/workflows/python-sast.yml
+    with:
+      source_dir: "tests/fixtures/python"
+      run_tests: true
+      requirements: "requirements-dev.txt"
+
+  terraform:
+    uses: ./.github/workflows/terraform-scan.yml
+    with:
+      working_directory: "tests/fixtures/terraform"
+      tflint_config: "tests/fixtures/tflint.hcl"
+
+  # The two jobs above only show that clean code passes. This one runs the same
+  # steps on bad code and expects each of them to fail.
+  catches:
+    name: Scans catch bad code
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      - name: Install tflint
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: v0.66.0
+
+      - name: Install test tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --no-cache-dir -r requirements-dev.txt
+
+      - name: pytest
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # tflint uses it to avoid GitHub's rate limit
+        run: '"$RUNNER_TEMP/venv/bin/python" -m pytest -q tests/scans'
